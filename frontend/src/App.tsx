@@ -1,122 +1,146 @@
-import { useState } from 'react'
-import heroImg from './assets/hero.png'
-import reactLogo from './assets/react.svg'
-import viteLogo from './assets/vite.svg'
-import './App.css'
+import { useDeferredValue, useEffect, useMemo, useState } from "react";
+import { ErrorBanner } from "./components/ErrorBanner/ErrorBanner";
+import { RouteMap } from "./components/Map/RouteMap";
+import { RouteList } from "./components/RouteList/RouteList";
+import { TimeSlider } from "./components/TimeSlider/TimeSlider";
+import { TripForm } from "./components/TripForm/TripForm";
+import { useAnalyze } from "./hooks/useAnalyze";
+import { useHeatmap } from "./hooks/useHeatmap";
+import type { AnalyzeRequest, RouteDto } from "./types/api";
+import "./App.css";
+
+const EMPTY_ROUTES: RouteDto[] = [];
+const HEATMAP_HOURS = 48;
 
 function App() {
-  const [count, setCount] = useState(0)
+  const { data, loading, error, run, reset } = useAnalyze();
+  const [selectedRouteId, setSelectedRouteId] = useState<string | null>(null);
+  const [lastRequest, setLastRequest] = useState<AnalyzeRequest | null>(null);
+  const [heatmapHour, setHeatmapHour] = useState(0);
+  const [showHeatmap, setShowHeatmap] = useState(true);
+  const deferredHeatmapHour = useDeferredValue(heatmapHour);
+
+  const routes = data?.routes ?? EMPTY_ROUTES;
+  const {
+    data: heatmapData,
+    loading: heatmapLoading,
+    error: heatmapError,
+    reload: reloadHeatmap,
+  } = useHeatmap(routes, lastRequest);
+
+  const unavailableFromHour = useMemo<number | null>(() => {
+    if (!heatmapData || heatmapData.features.length === 0) {
+      return null;
+    }
+    const unavailable = heatmapData.meta.unavailable_value;
+    for (let h = 0; h < HEATMAP_HOURS; h += 1) {
+      const key = `h${h}`;
+      const allUnavailable = heatmapData.features.every(
+        (feature) => feature.properties[key] === unavailable,
+      );
+      if (allUnavailable) {
+        return h;
+      }
+    }
+    return null;
+  }, [heatmapData]);
+
+  useEffect(() => {
+    if (data) {
+      setSelectedRouteId(data.recommended_route_id);
+    } else {
+      setSelectedRouteId(null);
+    }
+  }, [data]);
+
+  const handleSubmit = (req: AnalyzeRequest): void => {
+    setLastRequest(req);
+    setHeatmapHour(0);
+    void run(req);
+  };
+
+  const handleRetry = (): void => {
+    if (lastRequest) {
+      setHeatmapHour(0);
+      void run(lastRequest);
+    }
+  };
 
   return (
-    <>
-      <section id="center">
-        <div className="hero">
-          <img src={heroImg} className="base" width="170" height="179" alt="" />
-          <img src={reactLogo} className="framework" alt="React logo" />
-          <img src={viteLogo} className="vite" alt="Vite logo" />
-        </div>
-        <div>
-          <h1>Get started</h1>
-          <p>
-            Edit <code>src/App.tsx</code> and save to test <code>HMR</code>
-          </p>
-        </div>
-        <button
-          type="button"
-          className="counter"
-          onClick={() => setCount((count) => count + 1)}
-        >
-          Count is {count}
-        </button>
-      </section>
+    <div className="app-layout">
+      <aside className="app-sidebar">
+        <h1 className="app-title">Weather-Aware Truck Routing</h1>
 
-      <div className="ticks"></div>
+        <TripForm loading={loading} onSubmit={handleSubmit} />
 
-      <section id="next-steps">
-        <div id="docs">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#documentation-icon"></use>
-          </svg>
-          <h2>Documentation</h2>
-          <p>Your questions, answered</p>
-          <ul>
-            <li>
-              <a href="https://vite.dev/" target="_blank">
-                <img className="logo" src={viteLogo} alt="" />
-                Explore Vite
-              </a>
-            </li>
-            <li>
-              <a href="https://react.dev/" target="_blank">
-                <img className="button-icon" src={reactLogo} alt="" />
-                Learn more
-              </a>
-            </li>
-          </ul>
-        </div>
-        <div id="social">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#social-icon"></use>
-          </svg>
-          <h2>Connect with us</h2>
-          <p>Join the Vite community</p>
-          <ul>
-            <li>
-              <a href="https://github.com/vitejs/vite" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#github-icon"></use>
-                </svg>
-                GitHub
-              </a>
-            </li>
-            <li>
-              <a href="https://chat.vite.dev/" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#discord-icon"></use>
-                </svg>
-                Discord
-              </a>
-            </li>
-            <li>
-              <a href="https://x.com/vite_js" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#x-icon"></use>
-                </svg>
-                X.com
-              </a>
-            </li>
-            <li>
-              <a href="https://bsky.app/profile/vite.dev" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#bluesky-icon"></use>
-                </svg>
-                Bluesky
-              </a>
-            </li>
-          </ul>
-        </div>
-      </section>
+        {error && (
+          <ErrorBanner
+            message={error.message}
+            onRetry={error.retryable && lastRequest ? handleRetry : undefined}
+            onDismiss={reset}
+          />
+        )}
 
-      <div className="ticks"></div>
-      <section id="spacer"></section>
-    </>
-  )
+        {loading && (
+          <div className="skeleton-list" aria-busy="true" aria-label="Loading routes">
+            <div className="skeleton-block" />
+            <div className="skeleton-block" />
+            <div className="skeleton-block" />
+          </div>
+        )}
+
+        {!loading && data && (
+          <div className="results-section">
+            {data.warnings.length > 0 && (
+              <ul className="warnings-list">
+                {data.warnings.map((warning) => (
+                  <li key={warning}>{warning}</li>
+                ))}
+              </ul>
+            )}
+
+            <div className="explanation-box">{data.explanation}</div>
+
+            <RouteList
+              routes={routes}
+              selectedRouteId={selectedRouteId}
+              recommendedRouteId={data.recommended_route_id}
+              onSelect={setSelectedRouteId}
+            />
+          </div>
+        )}
+      </aside>
+
+      <main className="app-map-pane">
+        <div className="map-wrapper">
+          <RouteMap
+            routes={routes}
+            selectedRouteId={selectedRouteId}
+            recommendedRouteId={data?.recommended_route_id ?? null}
+            onSelectRoute={setSelectedRouteId}
+            heatmap={heatmapData}
+            heatmapHour={deferredHeatmapHour}
+            showHeatmap={showHeatmap}
+          />
+          {routes.length > 0 && (
+            <div className="time-slider-overlay">
+              <TimeSlider
+                hour={heatmapHour}
+                onChange={setHeatmapHour}
+                startHourUtc={heatmapData?.meta.start_hour_utc ?? null}
+                visible={showHeatmap}
+                onToggleVisible={setShowHeatmap}
+                loading={heatmapLoading}
+                error={heatmapError?.message ?? null}
+                onRetry={reloadHeatmap}
+                unavailableFromHour={unavailableFromHour}
+              />
+            </div>
+          )}
+        </div>
+      </main>
+    </div>
+  );
 }
 
-export default App
+export default App;

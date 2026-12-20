@@ -1,0 +1,119 @@
+.trip-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.trip-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.trip-row {
+  display: grid;
+  grid-template-columns: 1fr 124px;
+  gap: 10px;
+  align-items: start;
+}
+
+.trip-field-compact {
+  min-width: 0;
+}
+
+.trip-label {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: #1f2937;
+}
+
+.trip-input {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  font-size: 0.9rem;
+  color: #111827;
+  background-color: #ffffff;
+}
+
+.trip-input:focus {
+  outline: 2px solid #2563eb;
+  outline-offset: -1px;
+  border-color: #2563eb;
+}
+
+.trip-input-invalid {
+  border-color: #dc2626;
+}
+
+.trip-help {
+  font-size: 0.74rem;
+  line-height: 1.35;
+  color: #4b5563;
+}
+
+.trip-error {
+  font-size: 0.76rem;
+  color: #b91c1c;
+}
+
+.autocomplete-wrap {
+  position: relative;
+}
+
+.autocomplete-list {
+  position: absolute;
+  top: calc(100% + 2px);
+  left: 0;
+  right: 0;
+  z-index: 20;
+  margin: 0;
+  padding: 4px 0;
+  list-style: none;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.12);
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.autocomplete-option {
+  padding: 8px 10px;
+  font-size: 0.85rem;
+  color: #111827;
+  cursor: pointer;
+}
+
+.autocomplete-option:hover,
+.autocomplete-option.is-active {
+  background-color: #eff6ff;
+}
+
+.autocomplete-status {
+  padding: 8px 10px;
+  font-size: 0.82rem;
+  color: #64748b;
+}
+
+.trip-submit {
+  margin-top: 4px;
+  padding: 10px 14px;
+  border: none;
+  border-radius: 6px;
+  background-color: #1d4ed8;
+  color: #ffffff;
+  font-size: 0.92rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.trip-submit:hover:not(:disabled) {
+  background-color: #1e40af;
+}
+
+.trip-submit:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}

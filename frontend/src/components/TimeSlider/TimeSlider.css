@@ -1,0 +1,130 @@
+.time-slider-card {
+  background-color: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  padding: 10px 12px;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.14);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 0.82rem;
+  color: #1e293b;
+}
+
+.time-slider-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.time-slider-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 700;
+  color: #0f172a;
+  cursor: pointer;
+}
+
+.time-slider-loading {
+  font-size: 0.74rem;
+  color: #475569;
+}
+
+.time-slider-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid #fecaca;
+  background-color: #fef2f2;
+  color: #991b1b;
+  font-size: 0.76rem;
+}
+
+.time-slider-retry {
+  padding: 2px 8px;
+  border-radius: 4px;
+  border: 1px solid #fca5a5;
+  background-color: #ffffff;
+  color: #991b1b;
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.time-slider-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.time-slider-readout {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.time-slider-offset {
+  font-weight: 700;
+  color: #1d4ed8;
+}
+
+.time-slider-datetime {
+  font-size: 0.76rem;
+  color: #475569;
+}
+
+.time-slider-range {
+  width: 100%;
+  margin: 0;
+  cursor: pointer;
+}
+
+.time-slider-ticks {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.7rem;
+  color: #64748b;
+}
+
+.time-slider-unavailable {
+  padding: 5px 8px;
+  border-radius: 5px;
+  background-color: #fefce8;
+  border: 1px solid #fde68a;
+  color: #854d0e;
+  font-size: 0.74rem;
+}
+
+.time-slider-legend {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 2px;
+}
+
+.time-slider-gradient {
+  height: 8px;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    #2e9e4f 0%,
+    #e6c619 30%,
+    #f08a1c 55%,
+    #d9342b 75%,
+    #6b1b8f 100%
+  );
+}
+
+.time-slider-legend-labels {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.7rem;
+  color: #475569;
+}

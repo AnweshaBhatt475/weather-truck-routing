@@ -35,3 +35,15 @@ class Checkpoint:
     weather: WeatherSample | None = None
     risk: RiskLevel | None = None
     reasons: list[str] = field(default_factory=list)
+
+
+@dataclass
+class RouteSummary:
+    route_id: str
+    distance_miles: float
+    duration_seconds: float
+    arrival: datetime                      # timezone-aware UTC
+    miles_by_level: dict[RiskLevel, float] # every RiskLevel present as a key, default 0.0
+    unknown_miles: float                   # miles whose forecast is unavailable
+    avg_risk: float                        # distance-weighted, 0-4, known miles only
+    blocked: bool                          # True if any NO_TRAVEL miles

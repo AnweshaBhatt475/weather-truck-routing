@@ -60,3 +60,71 @@ def interpolate_at_mile(
         p0[0] + t * (p1[0] - p0[0]),
         p0[1] + t * (p1[1] - p0[1]),
     )
+
+
+def bearing_degrees(a: tuple[float, float], b: tuple[float, float]) -> float:
+    """Return initial compass bearing in degrees [0, 360) from point `a` to `b`."""
+    lat1, lng1 = map(math.radians, a)
+    lat2, lng2 = map(math.radians, b)
+    dlng = lng2 - lng1
+    x = math.sin(dlng) * math.cos(lat2)
+    y = math.cos(lat1) * math.sin(lat2) - math.sin(lat1) * math.cos(lat2) * math.cos(dlng)
+    return (math.degrees(math.atan2(x, y)) + 360.0) % 360.0
+
+
+def destination_point(
+    origin: tuple[float, float],
+    bearing_deg: float,
+    miles: float,
+) -> tuple[float, float]:
+    """Return great-circle destination (lat, lng) from `origin` along `bearing_deg`."""
+    lat1, lng1 = map(math.radians, origin)
+    bearing = math.radians(bearing_deg)
+    angular_dist = miles / EARTH_RADIUS_MILES
+
+    sin_lat1 = math.sin(lat1)
+    cos_lat1 = math.cos(lat1)
+    sin_ad = math.sin(angular_dist)
+    cos_ad = math.cos(angular_dist)
+
+    lat2 = math.asin(
+        min(1.0, max(-1.0, sin_lat1 * cos_ad + cos_lat1 * sin_ad * math.cos(bearing)))
+    )
+    lng2 = lng1 + math.atan2(
+        math.sin(bearing) * sin_ad * cos_lat1,
+        cos_ad - sin_lat1 * math.sin(lat2),
+    )
+    lng2 = ((lng2 + math.pi) % (2.0 * math.pi)) - math.pi
+    return (math.degrees(lat2), math.degrees(lng2))
+
+
+def sample_points_along(
+    points: Sequence[tuple[float, float]],
+    cumulative: Sequence[float],
+    spacing_miles: float,
+) -> list[tuple[float, float, float]]:
+    """Sample (lat, lng, bearing_deg) at 0, spacing, ... and always the final point."""
+    if not points or len(points) != len(cumulative):
+        raise ValueError("points and cumulative must be non-empty and have the same length")
+    if spacing_miles <= 0:
+        raise ValueError("spacing_miles must be positive")
+
+    total_miles = cumulative[-1]
+    miles: list[float] = []
+    current = 0.0
+    while current < total_miles - 1e-6:
+        miles.append(current)
+        current += spacing_miles
+    miles.append(total_miles)
+
+    coords = [interpolate_at_mile(points, cumulative, m) for m in miles]
+    if len(coords) == 1:
+        return [(coords[0][0], coords[0][1], 0.0)]
+
+    bearings = [bearing_degrees(coords[i], coords[i + 1]) for i in range(len(coords) - 1)]
+    bearings.append(bearings[-1])
+
+    return [
+        (lat, lng, bearing)
+        for (lat, lng), bearing in zip(coords, bearings)
+    ]

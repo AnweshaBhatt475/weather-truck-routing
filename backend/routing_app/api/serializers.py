@@ -96,3 +96,68 @@ class AnalyzeRequestSerializer(serializers.Serializer):
             )
         attrs["departure_utc"] = departure_utc
         return attrs
+
+
+class HeatmapRequestSerializer(serializers.Serializer):
+    """Validate inputs for POST /api/heatmap/."""
+
+    geometries = serializers.ListField(
+        child=serializers.CharField(max_length=200_000, trim_whitespace=False),
+        min_length=1,
+        max_length=3,
+    )
+    load_lbs = serializers.FloatField()
+    start_time = serializers.CharField(required=False, allow_null=True)
+    spacing_miles = serializers.IntegerField(default=25)
+    include_lateral = serializers.BooleanField(default=True)
+
+    def validate_geometries(self, value: list[str]) -> list[str]:
+        for item in value:
+            if not item.strip():
+                raise serializers.ValidationError("Each geometry string must not be empty.")
+        return value
+
+    def validate_load_lbs(self, value: float) -> float:
+        if not math.isfinite(value) or value <= 0 or value > 150_000:
+            raise serializers.ValidationError(
+                "load_lbs must be greater than 0 and at most 150000."
+            )
+        return value
+
+    def validate_start_time(self, value: str | None) -> datetime | None:
+        if value is None:
+            return None
+        dt = parse_datetime(value)
+        if dt is None:
+            raise serializers.ValidationError("start_time must be a valid ISO 8601 datetime.")
+        if dt.tzinfo is None or dt.utcoffset() is None:
+            raise serializers.ValidationError(
+                "start_time must include a timezone offset, e.g. 2026-12-21T08:00:00Z"
+            )
+        return dt.astimezone(timezone.utc)
+
+    def validate_spacing_miles(self, value: int) -> int:
+        if value not in (10, 25):
+            raise serializers.ValidationError("spacing_miles must be 10 or 25.")
+        return value
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        raw_start = attrs.pop("start_time", None)
+        now = datetime.now(timezone.utc)
+        start_utc = now if raw_start is None else raw_start
+
+        if start_utc < now - timedelta(hours=1):
+            raise serializers.ValidationError(
+                {"start_time": "start_time cannot be more than 1 hour in the past."}
+            )
+        if start_utc > now + timedelta(days=14):
+            raise serializers.ValidationError(
+                {
+                    "start_time": (
+                        "start_time cannot be more than 14 days in the future "
+                        "(48 hours must fit within the 16-day forecast window)."
+                    )
+                }
+            )
+        attrs["start_utc"] = start_utc
+        return attrs

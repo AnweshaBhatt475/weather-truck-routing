@@ -233,3 +233,133 @@ def test_analyze_error_mapping_and_secret_redaction(
     body_text = res_500.content.decode("utf-8")
     assert "sensitive internal stack" not in body_text
     assert "SECRET123" not in body_text
+
+
+def _valid_heatmap_payload(hours_ahead: float = 2.0) -> dict[str, Any]:
+    start = (datetime.now(timezone.utc) + timedelta(hours=hours_ahead)).strftime(
+        "%Y-%m-%dT%H:%M:%SZ"
+    )
+    return {
+        "geometries": ["_p~iF~ps|U_ulLnnqC_mqNvxq`@"],
+        "load_lbs": 40000,
+        "start_time": start,
+        "spacing_miles": 25,
+        "include_lateral": True,
+    }
+
+
+def test_heatmap_valid_request_and_caching(
+    client: APIClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[dict[str, Any]] = []
+    fake_collection = {
+        "type": "FeatureCollection",
+        "features": [],
+        "meta": {"hours": 48, "point_count": 0},
+    }
+
+    def fake_build_heatmap(
+        geometries: list[str],
+        load_lbs: float,
+        start_utc: datetime,
+        spacing_miles: int,
+        include_lateral: bool,
+    ) -> dict[str, Any]:
+        calls.append(
+            {
+                "geometries": geometries,
+                "load_lbs": load_lbs,
+                "start_utc": start_utc,
+                "spacing_miles": spacing_miles,
+                "include_lateral": include_lateral,
+            }
+        )
+        return fake_collection
+
+    monkeypatch.setattr(views, "build_heatmap", fake_build_heatmap)
+
+    payload = _valid_heatmap_payload()
+    first = client.post("/api/heatmap/", payload, format="json")
+    second = client.post("/api/heatmap/", payload, format="json")
+
+    assert first.status_code == 200
+    assert first.json() == fake_collection
+    assert second.status_code == 200
+    assert second.json() == fake_collection
+    assert len(calls) == 1
+    assert calls[0]["geometries"] == payload["geometries"]
+    assert calls[0]["load_lbs"] == 40000.0
+    assert calls[0]["start_utc"].tzinfo == timezone.utc
+    assert calls[0]["spacing_miles"] == 25
+    assert calls[0]["include_lateral"] is True
+
+
+@pytest.mark.parametrize(
+    "mutator",
+    [
+        lambda p: p.update({"geometries": []}),
+        lambda p: p.update({"geometries": ["a", "b", "c", "d"]}),
+        lambda p: p.update({"load_lbs": 0}),
+        lambda p: p.update({"start_time": "2026-12-21T08:00:00"}),
+        lambda p: p.update(
+            {
+                "start_time": (
+                    datetime.now(timezone.utc) - timedelta(hours=3)
+                ).strftime("%Y-%m-%dT%H:%M:%SZ")
+            }
+        ),
+        lambda p: p.update(
+            {
+                "start_time": (
+                    datetime.now(timezone.utc) + timedelta(days=20)
+                ).strftime("%Y-%m-%dT%H:%M:%SZ")
+            }
+        ),
+        lambda p: p.update({"spacing_miles": 15}),
+    ],
+)
+def test_heatmap_invalid_requests_return_400(
+    client: APIClient,
+    mutator: Any,
+) -> None:
+    payload = _valid_heatmap_payload()
+    mutator(payload)
+    res = client.post("/api/heatmap/", payload, format="json")
+
+    assert res.status_code == 400
+    body = res.json()
+    assert body["error"] == "Invalid request"
+    assert "details" in body
+
+
+def test_heatmap_error_mapping(
+    client: APIClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    payload = _valid_heatmap_payload()
+
+    def raise_value_error(*args: Any) -> dict[str, Any]:
+        raise ValueError("Invalid polyline")
+
+    monkeypatch.setattr(views, "build_heatmap", raise_value_error)
+    res_400 = client.post("/api/heatmap/", payload, format="json")
+    assert res_400.status_code == 400
+    assert res_400.json() == {"error": "Invalid polyline"}
+
+    def raise_external_error(*args: Any) -> dict[str, Any]:
+        raise ExternalAPIError("Open-Meteo timeout")
+
+    monkeypatch.setattr(views, "build_heatmap", raise_external_error)
+    res_502 = client.post("/api/heatmap/", payload, format="json")
+    assert res_502.status_code == 502
+    assert res_502.json()["retryable"] is True
+
+    def raise_runtime_error(*args: Any) -> dict[str, Any]:
+        raise RuntimeError("secret internal failure")
+
+    monkeypatch.setattr(views, "build_heatmap", raise_runtime_error)
+    res_500 = client.post("/api/heatmap/", payload, format="json")
+    assert res_500.status_code == 500
+    assert res_500.json() == {"error": "Unexpected server error"}
+    assert "secret internal failure" not in res_500.content.decode("utf-8")

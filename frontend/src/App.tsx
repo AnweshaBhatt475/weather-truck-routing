@@ -1,4 +1,4 @@
-import { useDeferredValue, useEffect, useMemo, useState } from "react";
+import { useCallback, useDeferredValue, useMemo, useState } from "react";
 import { ErrorBanner } from "./components/ErrorBanner/ErrorBanner";
 import { RouteMap } from "./components/Map/RouteMap";
 import { RouteList } from "./components/RouteList/RouteList";
@@ -6,7 +6,7 @@ import { TimeSlider } from "./components/TimeSlider/TimeSlider";
 import { TripForm } from "./components/TripForm/TripForm";
 import { useAnalyze } from "./hooks/useAnalyze";
 import { useHeatmap } from "./hooks/useHeatmap";
-import type { AnalyzeRequest, RouteDto } from "./types/api";
+import type { AnalyzeRequest, AnalyzeResponse, RouteDto } from "./types/api";
 import "./App.css";
 
 const EMPTY_ROUTES: RouteDto[] = [];
@@ -14,11 +14,30 @@ const HEATMAP_HOURS = 48;
 
 function App() {
   const { data, loading, error, run, reset } = useAnalyze();
-  const [selectedRouteId, setSelectedRouteId] = useState<string | null>(null);
+  const [userSelection, setUserSelection] = useState<{
+    forData: AnalyzeResponse;
+    routeId: string;
+  } | null>(null);
   const [lastRequest, setLastRequest] = useState<AnalyzeRequest | null>(null);
   const [heatmapHour, setHeatmapHour] = useState(0);
   const [showHeatmap, setShowHeatmap] = useState(true);
   const deferredHeatmapHour = useDeferredValue(heatmapHour);
+
+  const selectedRouteId =
+    data === null
+      ? null
+      : userSelection && userSelection.forData === data
+        ? userSelection.routeId
+        : data.recommended_route_id;
+
+  const handleSelectRoute = useCallback(
+    (routeId: string): void => {
+      if (data) {
+        setUserSelection({ forData: data, routeId });
+      }
+    },
+    [data],
+  );
 
   const routes = data?.routes ?? EMPTY_ROUTES;
   const {
@@ -44,14 +63,6 @@ function App() {
     }
     return null;
   }, [heatmapData]);
-
-  useEffect(() => {
-    if (data) {
-      setSelectedRouteId(data.recommended_route_id);
-    } else {
-      setSelectedRouteId(null);
-    }
-  }, [data]);
 
   const handleSubmit = (req: AnalyzeRequest): void => {
     setLastRequest(req);
@@ -105,7 +116,7 @@ function App() {
               routes={routes}
               selectedRouteId={selectedRouteId}
               recommendedRouteId={data.recommended_route_id}
-              onSelect={setSelectedRouteId}
+              onSelect={handleSelectRoute}
             />
           </div>
         )}
@@ -117,7 +128,7 @@ function App() {
             routes={routes}
             selectedRouteId={selectedRouteId}
             recommendedRouteId={data?.recommended_route_id ?? null}
-            onSelectRoute={setSelectedRouteId}
+            onSelectRoute={handleSelectRoute}
             heatmap={heatmapData}
             heatmapHour={deferredHeatmapHour}
             showHeatmap={showHeatmap}

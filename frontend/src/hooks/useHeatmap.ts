@@ -9,19 +9,23 @@ export interface UseHeatmapState {
   reload: () => void;
 }
 
+interface HeatmapFetchState {
+  key: string;
+  data: HeatmapResponse | null;
+  error: ApiError | null;
+}
+
 export function useHeatmap(
   routes: RouteDto[],
   request: AnalyzeRequest | null,
 ): UseHeatmapState {
-  const [data, setData] = useState<HeatmapResponse | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<ApiError | null>(null);
+  const [fetchState, setFetchState] = useState<HeatmapFetchState | null>(null);
   const [reloadCount, setReloadCount] = useState(0);
 
   const controllerRef = useRef<AbortController | null>(null);
 
   const geometriesKey = useMemo(
-    () => routes.map((route) => route.geometry).join("|"),
+    () => JSON.stringify(routes.map((route) => route.geometry)),
     [routes],
   );
 
@@ -32,6 +36,8 @@ export function useHeatmap(
     return `${geometriesKey}::${request.load_lbs}::${request.departure_time}`;
   }, [routes.length, geometriesKey, request]);
 
+  const effectiveKey = requestKey ? `${requestKey}#${reloadCount}` : null;
+
   const reload = useCallback((): void => {
     setReloadCount((prev) => prev + 1);
   }, []);
@@ -40,19 +46,14 @@ export function useHeatmap(
     controllerRef.current?.abort();
     controllerRef.current = null;
 
-    if (!requestKey || !request || routes.length === 0) {
-      setData(null);
-      setError(null);
-      setLoading(false);
+    if (!effectiveKey || !request || routes.length === 0) {
       return;
     }
 
     const controller = new AbortController();
     controllerRef.current = controller;
-    setLoading(true);
-    setError(null);
 
-    const geometries = geometriesKey.split("|");
+    const geometries = JSON.parse(geometriesKey) as string[];
     const loadLbs = request.load_lbs;
     const departureTime = request.departure_time;
 
@@ -68,8 +69,7 @@ export function useHeatmap(
         if (controller.signal.aborted || controllerRef.current !== controller) {
           return;
         }
-        setData(response);
-        setLoading(false);
+        setFetchState({ key: effectiveKey, data: response, error: null });
       })
       .catch((err: unknown) => {
         if (controller.signal.aborted || controllerRef.current !== controller) {
@@ -78,22 +78,34 @@ export function useHeatmap(
         if (err instanceof DOMException && err.name === "AbortError") {
           return;
         }
-        setError(
-          err instanceof ApiError
-            ? err
-            : new ApiError("Failed to load weather heatmap.", 0, {
-                retryable: true,
-              }),
-        );
-        setLoading(false);
+        setFetchState({
+          key: effectiveKey,
+          data: null,
+          error:
+            err instanceof ApiError
+              ? err
+              : new ApiError("Failed to load weather heatmap.", 0, {
+                  retryable: true,
+                }),
+        });
       });
 
     return () => {
       controller.abort();
     };
-    // Depend on requestKey so route selection or object identity changes do not refetch.
+    // Depend on effectiveKey so route selection or object identity changes do not refetch.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [requestKey, reloadCount]);
+  }, [effectiveKey]);
 
-  return { data, loading, error, reload };
+  if (!effectiveKey) {
+    return { data: null, loading: false, error: null, reload };
+  }
+
+  const isCurrent = fetchState?.key === effectiveKey;
+  return {
+    data: isCurrent ? fetchState.data : null,
+    loading: !isCurrent,
+    error: isCurrent ? fetchState.error : null,
+    reload,
+  };
 }

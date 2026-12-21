@@ -1,5 +1,5 @@
 import { memo, useMemo } from "react";
-import type { HeatmapLayerSpecification } from "maplibre-gl";
+import type { CircleLayerSpecification, ExpressionSpecification } from "maplibre-gl";
 import { Layer, Source } from "react-map-gl/maplibre";
 import type { HeatmapResponse } from "../../types/api";
 
@@ -9,63 +9,44 @@ interface HeatmapLayerProps {
   beforeId?: string;
 }
 
-const HEATMAP_RADIUS: NonNullable<HeatmapLayerSpecification["paint"]>["heatmap-radius"] = [
+const CIRCLE_RADIUS: NonNullable<CircleLayerSpecification["paint"]>["circle-radius"] = [
   "interpolate",
   ["linear"],
   ["zoom"],
   3,
-  25,
+  12,
   6,
-  60,
+  28,
   9,
-  120,
+  90,
   12,
   220,
 ];
 
-const HEATMAP_COLOR: NonNullable<HeatmapLayerSpecification["paint"]>["heatmap-color"] = [
-  "interpolate",
-  ["linear"],
-  ["heatmap-density"],
-  0,
-  "rgba(46,158,79,0)",
-  0.1,
-  "rgba(46,158,79,0.55)",
-  0.3,
-  "rgba(230,198,25,0.7)",
-  0.5,
-  "rgba(240,138,28,0.8)",
-  0.7,
-  "rgba(217,52,43,0.85)",
-  1,
-  "rgba(107,27,143,0.9)",
-];
-
 function HeatmapLayerComponent({ data, hour, beforeId }: HeatmapLayerProps) {
-  const paint = useMemo<HeatmapLayerSpecification["paint"]>(() => {
+  const paint = useMemo<CircleLayerSpecification["paint"]>(() => {
     const key = `h${hour}`;
+    const val: ExpressionSpecification = ["to-number", ["coalesce", ["get", key], -1]];
     return {
-      "heatmap-weight": [
-        "interpolate",
-        ["linear"],
-        ["coalesce", ["get", key], -1],
-        -1,
+      "circle-color": [
+        "match",
+        val,
         0,
-        0,
-        0.12,
+        "#2e9e4f",
         1,
-        0.3,
+        "#e6c619",
         2,
-        0.55,
+        "#f08a1c",
         3,
-        0.8,
+        "#d9342b",
         4,
-        1,
+        "#6b1b8f",
+        "rgba(0,0,0,0)",
       ],
-      "heatmap-radius": HEATMAP_RADIUS,
-      "heatmap-intensity": 1,
-      "heatmap-opacity": 0.75,
-      "heatmap-color": HEATMAP_COLOR,
+      "circle-radius": CIRCLE_RADIUS,
+      "circle-blur": 0.9,
+      "circle-opacity": 0.5,
+      "circle-pitch-alignment": "map",
     };
   }, [hour]);
 
@@ -73,7 +54,7 @@ function HeatmapLayerComponent({ data, hour, beforeId }: HeatmapLayerProps) {
     <Source id="heatmap-source" type="geojson" data={data}>
       <Layer
         id="heatmap-layer"
-        type="heatmap"
+        type="circle"
         beforeId={beforeId}
         paint={paint}
       />

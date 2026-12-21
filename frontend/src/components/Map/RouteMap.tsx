@@ -38,6 +38,7 @@ interface RouteMapProps {
 }
 
 interface SelectedCheckpointRef {
+  routesRef: RouteDto[];
   routeId: string;
   index: number;
 }
@@ -203,10 +204,6 @@ function RouteMapComponent({
   }, [routes]);
 
   useEffect(() => {
-    setSelectedCp(null);
-  }, [routes, selectedRouteId]);
-
-  useEffect(() => {
     if (decodedRoutes.length === 0) {
       return;
     }
@@ -217,7 +214,11 @@ function RouteMapComponent({
   }, [decodedRoutes]);
 
   const activeCheckpoint = useMemo(() => {
-    if (!selectedCp) {
+    if (
+      !selectedCp ||
+      selectedCp.routesRef !== routes ||
+      selectedCp.routeId !== selectedRouteId
+    ) {
       return null;
     }
     const route = routes.find((r) => r.id === selectedCp.routeId);
@@ -225,7 +226,7 @@ function RouteMapComponent({
       return null;
     }
     return route.checkpoints.find((cp) => cp.index === selectedCp.index) ?? null;
-  }, [routes, selectedCp]);
+  }, [routes, selectedRouteId, selectedCp]);
 
   const handleClick = useCallback(
     (event: MapLayerMouseEvent): void => {
@@ -239,7 +240,7 @@ function RouteMapComponent({
         const rawIndex = feature.properties?.index;
         const cpIndex = Number(rawIndex);
         if (Number.isInteger(cpIndex)) {
-          setSelectedCp({ routeId: selectedRouteId, index: cpIndex });
+          setSelectedCp({ routesRef: routes, routeId: selectedRouteId, index: cpIndex });
         }
         return;
       }
@@ -249,7 +250,7 @@ function RouteMapComponent({
         onSelectRoute(clickedId);
       }
     },
-    [onSelectRoute, selectedRouteId],
+    [onSelectRoute, routes, selectedRouteId],
   );
 
   const handleMouseEnter = useCallback((): void => {

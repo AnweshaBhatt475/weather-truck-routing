@@ -104,7 +104,7 @@ async function request<T>(
     signal?.removeEventListener("abort", onExternalAbort);
   }
 
-  let payload: unknown = null;
+  let payload: unknown;
   try {
     payload = await response.json();
   } catch {

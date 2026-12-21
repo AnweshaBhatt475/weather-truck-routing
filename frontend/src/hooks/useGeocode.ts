@@ -3,6 +3,7 @@ import { geocode } from "../api/client";
 import type { GeocodeResult } from "../types/api";
 
 const DEBOUNCE_MS = 300;
+const EMPTY_RESULTS: GeocodeResult[] = [];
 
 export interface UseGeocodeState {
   results: GeocodeResult[];
@@ -10,22 +11,21 @@ export interface UseGeocodeState {
 }
 
 export function useGeocode(query: string): UseGeocodeState {
-  const [results, setResults] = useState<GeocodeResult[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [resolved, setResolved] = useState<{
+    query: string;
+    results: GeocodeResult[];
+  } | null>(null);
   const controllerRef = useRef<AbortController | null>(null);
+  const trimmed = query.trim();
 
   useEffect(() => {
-    const trimmed = query.trim();
     controllerRef.current?.abort();
     controllerRef.current = null;
 
     if (trimmed.length < 3) {
-      setResults([]);
-      setLoading(false);
       return;
     }
 
-    setLoading(true);
     const controller = new AbortController();
     controllerRef.current = controller;
 
@@ -33,8 +33,7 @@ export function useGeocode(query: string): UseGeocodeState {
       try {
         const items = await geocode(trimmed, controller.signal);
         if (!controller.signal.aborted) {
-          setResults(items);
-          setLoading(false);
+          setResolved({ query: trimmed, results: items });
         }
       } catch (err: unknown) {
         if (
@@ -43,8 +42,7 @@ export function useGeocode(query: string): UseGeocodeState {
         ) {
           return;
         }
-        setResults([]);
-        setLoading(false);
+        setResolved({ query: trimmed, results: EMPTY_RESULTS });
       }
     }, DEBOUNCE_MS);
 
@@ -52,7 +50,15 @@ export function useGeocode(query: string): UseGeocodeState {
       window.clearTimeout(timerId);
       controller.abort();
     };
-  }, [query]);
+  }, [trimmed]);
 
-  return { results, loading };
+  if (trimmed.length < 3) {
+    return { results: EMPTY_RESULTS, loading: false };
+  }
+
+  const isResolved = resolved?.query === trimmed;
+  return {
+    results: isResolved ? resolved.results : EMPTY_RESULTS,
+    loading: !isResolved,
+  };
 }

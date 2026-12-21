@@ -14,14 +14,14 @@ from routing_app.services.geometry import (
 from routing_app.services.risk import assess
 
 HOURS = 48
-# Cap so the response and the weather calls stay small.
-MAX_POINTS = 400
-DEFAULT_SPACING_MILES = 25
+# Cap so the response and the weather calls stay small and avoid upstream rate limits.
+MAX_POINTS = 120
+DEFAULT_SPACING_MILES = 50
 LATERAL_OFFSET_MILES = 10
 # Stored in h{n} when there is no forecast for that hour; the frontend treats it as no data.
 UNAVAILABLE = -1
 
-VALID_HEATMAP_SPACINGS = (10, 25)
+VALID_HEATMAP_SPACINGS = (10, 25, 50)
 
 
 def _collect_corridor(

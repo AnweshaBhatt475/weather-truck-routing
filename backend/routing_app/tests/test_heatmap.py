@@ -17,6 +17,7 @@ from routing_app.services.geometry import (
     sample_points_along,
 )
 from routing_app.services.heatmap import (
+    DEFAULT_SPACING_MILES,
     HOURS,
     MAX_POINTS,
     UNAVAILABLE,
@@ -87,10 +88,11 @@ def test_sample_corridor_points_lateral_dedup_and_cap() -> None:
     deduped = sample_corridor_points([encoded, encoded], 25, include_lateral=True)
     assert len(deduped) == len(with_lateral)
 
-    # ~3000-mile equatorial line at spacing 10 stays within MAX_POINTS.
+    # ~3000-mile equatorial line at default spacing 50 stays within MAX_POINTS (120).
     long_line = polyline.encode([(0.0, -120.0), (0.0, -76.5)])
-    capped = sample_corridor_points([long_line], 10, include_lateral=True)
+    capped = sample_corridor_points([long_line], DEFAULT_SPACING_MILES, include_lateral=True)
     assert len(capped) <= MAX_POINTS
+    assert MAX_POINTS == 120
 
 
 def test_hourly_risk_levels_and_missing_hours() -> None:
@@ -132,12 +134,11 @@ def test_build_heatmap_output_meta_and_validation(
         [_north_100mi_polyline()],
         load_lbs=25_000.0,
         start_utc=start,
-        spacing_miles=25,
     )
 
     assert len(calls) == 1
     assert result["type"] == "FeatureCollection"
-    assert len(result["features"]) == 15
+    assert len(result["features"]) == 9
 
     expected_keys = {f"h{i}" for i in range(HOURS)}
     for feature in result["features"]:
@@ -150,8 +151,8 @@ def test_build_heatmap_output_meta_and_validation(
     assert result["meta"] == {
         "start_hour_utc": floored.isoformat(),
         "hours": HOURS,
-        "point_count": 15,
-        "spacing_miles": 25,
+        "point_count": 9,
+        "spacing_miles": DEFAULT_SPACING_MILES,
         "unavailable_value": UNAVAILABLE,
         "load_lbs": 25_000.0,
     }

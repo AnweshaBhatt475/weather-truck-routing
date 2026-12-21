@@ -1,5 +1,6 @@
 """Mapbox Directions v5 client with via-waypoint fallback for alternative routes."""
 
+import logging
 import math
 from typing import Any
 
@@ -14,6 +15,8 @@ from routing_app.services.geometry import (
     haversine_miles,
     interpolate_at_mile,
 )
+
+logger = logging.getLogger(__name__)
 
 MAPBOX_DIRECTIONS_URL = (
     "https://api.mapbox.com/directions/v5/mapbox/driving/{coordinates}"
@@ -48,28 +51,19 @@ def _parse_mapbox_route(raw_route: dict[str, Any]) -> dict[str, Any]:
 
 
 def _midpoint_and_bearing(
-    geometry: str,
+    points: list[tuple[float, float]],
+    cum: list[float],
     origin: tuple[float, float],
     destination: tuple[float, float],
 ) -> tuple[tuple[float, float], float]:
-    points = decode_polyline(geometry)
-    if len(points) >= 2:
-        cum = cumulative_miles(points)
-        total = cum[-1]
-        if total > 0:
-            half = total / 2.0
-            midpoint = interpolate_at_mile(points, cum, half)
-            delta = min(1.0, total * 0.05)
-            p_before = interpolate_at_mile(points, cum, max(0.0, half - delta))
-            p_after = interpolate_at_mile(points, cum, min(total, half + delta))
-            if p_before != p_after:
-                return midpoint, bearing_degrees(p_before, p_after)
-            return midpoint, bearing_degrees(origin, destination)
-
-    midpoint = (
-        (origin[0] + destination[0]) / 2.0,
-        (origin[1] + destination[1]) / 2.0,
-    )
+    total = cum[-1]
+    half = total / 2.0
+    midpoint = interpolate_at_mile(points, cum, half)
+    delta = min(1.0, total * 0.05)
+    p_before = interpolate_at_mile(points, cum, max(0.0, half - delta))
+    p_after = interpolate_at_mile(points, cum, min(total, half + delta))
+    if p_before != p_after:
+        return midpoint, bearing_degrees(p_before, p_after)
     return midpoint, bearing_degrees(origin, destination)
 
 
@@ -167,6 +161,49 @@ def _request_directions(
     return data.get("routes") or []
 
 
+def _add_via_routes(
+    routes: list[dict[str, Any]],
+    origin: tuple[float, float],
+    destination: tuple[float, float],
+) -> None:
+    primary = routes[0]
+    primary_points = decode_polyline(primary["geometry"])
+    if len(primary_points) < 2:
+        return
+    primary_cum = cumulative_miles(primary_points)
+    if primary_cum[-1] <= 0:
+        return
+
+    midpoint, local_bearing = _midpoint_and_bearing(
+        primary_points, primary_cum, origin, destination
+    )
+    offset_miles = min(80.0, max(15.0, 0.10 * primary["distance_miles"]))
+    via_waypoints = [
+        destination_point(midpoint, (local_bearing + 90.0) % 360.0, offset_miles),
+        destination_point(midpoint, (local_bearing - 90.0) % 360.0, offset_miles),
+    ]
+
+    for waypoint in via_waypoints:
+        if len(routes) >= 3:
+            break
+        try:
+            via_raw = _request_directions(
+                [origin, waypoint, destination],
+                alternatives=False,
+            )
+            if not via_raw:
+                continue
+
+            candidate = _parse_mapbox_route(via_raw[0])
+            if candidate["distance_miles"] > MAX_DETOUR_RATIO * primary["distance_miles"]:
+                continue
+            if _is_near_duplicate(candidate["geometry"], routes):
+                continue
+            routes.append(candidate)
+        except (ExternalAPIError, ValueError, IndexError, KeyError, TypeError) as exc:
+            logger.warning("Via-waypoint request skipped (%s)", type(exc).__name__)
+
+
 def fetch_routes(
     origin: tuple[float, float],
     destination: tuple[float, float],
@@ -181,35 +218,10 @@ def fetch_routes(
     ]
 
     if len(routes) < 3:
-        primary = routes[0]
-        midpoint, local_bearing = _midpoint_and_bearing(
-            primary["geometry"], origin, destination
-        )
-        offset_miles = min(80.0, max(15.0, 0.10 * primary["distance_miles"]))
-        via_waypoints = [
-            destination_point(midpoint, (local_bearing + 90.0) % 360.0, offset_miles),
-            destination_point(midpoint, (local_bearing - 90.0) % 360.0, offset_miles),
-        ]
-
-        for waypoint in via_waypoints:
-            if len(routes) >= 3:
-                break
-            try:
-                via_raw = _request_directions(
-                    [origin, waypoint, destination],
-                    alternatives=False,
-                )
-            except ExternalAPIError:
-                continue
-            if not via_raw:
-                continue
-
-            candidate = _parse_mapbox_route(via_raw[0])
-            if candidate["distance_miles"] > MAX_DETOUR_RATIO * primary["distance_miles"]:
-                continue
-            if _is_near_duplicate(candidate["geometry"], routes):
-                continue
-            routes.append(candidate)
+        try:
+            _add_via_routes(routes, origin, destination)
+        except (ExternalAPIError, ValueError, IndexError, KeyError, TypeError) as exc:
+            logger.warning("Via-waypoint fallback skipped (%s)", type(exc).__name__)
 
     for route_id, route in zip(ROUTE_IDS, routes):
         route["id"] = route_id

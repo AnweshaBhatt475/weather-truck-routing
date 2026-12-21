@@ -85,6 +85,40 @@ def test_fetch_routes_three_routes_and_flattened_steps(
 
 
 def test_fetch_routes_single_route(monkeypatch: pytest.MonkeyPatch) -> None:
+    encoded = polyline.encode([(40.0, -90.0), (41.447, -90.0)])
+    payload = {
+        "routes": [
+            _make_mapbox_route(
+                encoded,
+                100.0 * METERS_PER_MILE,
+                3600.0,
+                [[(100.0 * METERS_PER_MILE, 3600.0)]],
+            )
+        ]
+    }
+    call_count = 0
+
+    def fake_get_json(url: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+        nonlocal call_count
+        call_count += 1
+        if call_count == 1:
+            return payload
+        raise ExternalAPIError("Via route failed")
+
+    monkeypatch.setattr(routing, "get_json", fake_get_json)
+
+    with override_settings(ROUTING_API_KEY="test-key"):
+        routes = fetch_routes((40.0, -90.0), (41.447, -90.0))
+
+    assert len(routes) == 1
+    assert routes[0]["id"] == "A"
+    assert routes[0]["distance_miles"] == pytest.approx(100.0)
+
+
+def test_fetch_routes_invalid_geometry_skips_via_requests(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[str] = []
     payload = {
         "routes": [
             _make_mapbox_route(
@@ -95,14 +129,19 @@ def test_fetch_routes_single_route(monkeypatch: pytest.MonkeyPatch) -> None:
             )
         ]
     }
-    monkeypatch.setattr(routing, "get_json", lambda url, params=None: payload)
+
+    def fake_get_json(url: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+        calls.append(url)
+        return payload
+
+    monkeypatch.setattr(routing, "get_json", fake_get_json)
 
     with override_settings(ROUTING_API_KEY="test-key"):
         routes = fetch_routes((40.0, -90.0), (40.1, -90.0))
 
+    assert len(calls) == 1
     assert len(routes) == 1
     assert routes[0]["id"] == "A"
-    assert routes[0]["distance_miles"] == pytest.approx(1.0)
 
 
 def test_fetch_routes_empty_raises_external_api_error(

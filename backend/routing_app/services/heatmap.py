@@ -137,7 +137,11 @@ def build_heatmap(
     points = sample_corridor_points(
         geometries, spacing_miles, include_lateral=include_lateral
     )
-    series_list = fetch_hourly_series(points)
+    series_list = fetch_hourly_series(
+        points,
+        start_utc=start_hour_utc,
+        end_utc=start_hour_utc + timedelta(hours=HOURS),
+    )
 
     features: list[dict[str, Any]] = []
     for (lat, lng), series in zip(points, series_list):

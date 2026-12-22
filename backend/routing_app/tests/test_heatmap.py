@@ -124,7 +124,10 @@ def test_build_heatmap_output_meta_and_validation(
     floored = datetime(2026, 6, 1, 14, 0, tzinfo=timezone.utc)
     calls: list[int] = []
 
-    def fake_fetch(coords: list[tuple[float, float]]) -> list[dict[str, list[Any]]]:
+    def fake_fetch(
+        coords: list[tuple[float, float]],
+        **kwargs: Any,
+    ) -> list[dict[str, list[Any]]]:
         calls.append(len(coords))
         return [_make_fake_series(floored, wind=10.0) for _ in coords]
 
@@ -167,7 +170,10 @@ def test_build_heatmap_output_meta_and_validation(
     with pytest.raises(ValueError):
         build_heatmap([_north_100mi_polyline()], 25_000.0, start, spacing_miles=15)
 
-    def failing_fetch(coords: list[tuple[float, float]]) -> list[dict[str, list[Any]]]:
+    def failing_fetch(
+        coords: list[tuple[float, float]],
+        **kwargs: Any,
+    ) -> list[dict[str, list[Any]]]:
         raise ExternalAPIError("Weather API down")
 
     monkeypatch.setattr(heatmap, "fetch_hourly_series", failing_fetch)

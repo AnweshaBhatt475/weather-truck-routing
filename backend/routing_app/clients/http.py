@@ -30,6 +30,7 @@ def get_json(
     params: dict[str, Any] | None = None,
     timeout: float = 10,
     retries: int = 3,
+    retry_on_429: bool = True,
 ) -> Any:
     """Fetch JSON from `url`, retrying on network errors, 429, and 5xx responses."""
     host = urlparse(url).netloc or "external API"
@@ -49,6 +50,8 @@ def get_json(
             ) from None
 
         status = response.status_code
+        if status == 429 and not retry_on_429:
+            raise ExternalAPIError(f"External API error ({host}): HTTP 429")
         if status == 429 or status >= 500:
             if attempt < retries:
                 time.sleep(_retry_delay(attempt, response))

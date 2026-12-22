@@ -93,7 +93,9 @@ def test_single_vs_list_normalization_and_none_values(
         rain=[0.2, None],
         snow=[None, None],
     )
-    monkeypatch.setattr(weather, "get_json", lambda url, params=None: single_payload)
+    monkeypatch.setattr(
+        weather, "get_json", lambda url, params=None, **kwargs: single_payload
+    )
 
     single_result = weather.fetch_hourly_series([(40.0, -90.0)])
     assert len(single_result) == 1
@@ -109,7 +111,9 @@ def test_single_vs_list_normalization_and_none_values(
         _make_open_meteo_payload(wind=[5.0, 10.0]),
         _make_open_meteo_payload(wind=[20.0, 30.0]),
     ]
-    monkeypatch.setattr(weather, "get_json", lambda url, params=None: list_payload)
+    monkeypatch.setattr(
+        weather, "get_json", lambda url, params=None, **kwargs: list_payload
+    )
 
     multi_result = weather.fetch_hourly_series([(41.0, -91.0), (42.0, -92.0)])
     assert len(multi_result) == 2
@@ -122,7 +126,9 @@ def test_batching_120_coords_makes_3_requests_of_at_most_50(
 ) -> None:
     batch_sizes: list[int] = []
 
-    def fake_get_json(url: str, params: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    def fake_get_json(
+        url: str, params: dict[str, Any] | None = None, **kwargs: Any
+    ) -> list[dict[str, Any]]:
         assert params is not None
         lats = params["latitude"].split(",")
         batch_sizes.append(len(lats))
@@ -141,7 +147,9 @@ def test_batching_120_coords_makes_3_requests_of_at_most_50(
 def test_caching_avoids_duplicate_requests(monkeypatch: pytest.MonkeyPatch) -> None:
     call_count = 0
 
-    def fake_get_json(url: str, params: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    def fake_get_json(
+        url: str, params: dict[str, Any] | None = None, **kwargs: Any
+    ) -> list[dict[str, Any]]:
         nonlocal call_count
         call_count += 1
         assert params is not None

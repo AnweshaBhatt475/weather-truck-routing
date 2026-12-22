@@ -1,25 +1,42 @@
-"""Open-Meteo forecast client with batching, caching, and hourly interpolation.
+"""Open-Meteo forecast client with batching, caching, hourly interpolation, and NWS fallback.
 
 Weather variable notes:
 - Sustained wind (`wind_speed_10m`) is used, not wind gusts.
 - With `precipitation_unit=inch`, both `rain` and `snowfall` are inches accumulated
   over the preceding hour, which equals inches per hour (in/hr).
 - `snowfall` is snow depth in inches, not liquid water equivalent.
+- If Open-Meteo returns HTTP 429 (common on shared cloud-host IPs), this module
+  automatically falls back to the US National Weather Service (`api.weather.gov`)
+  `forecastGridData` endpoint, which is free and requires no API key.
 """
 
 from bisect import bisect_right
-from datetime import datetime, timezone
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime, timedelta, timezone
+import logging
 import math
+import re
 from typing import Any
 
 from django.core.cache import cache
+import requests
 
 from routing_app.clients.http import ExternalAPIError, get_json
 from routing_app.types import WeatherSample
 
+logger = logging.getLogger(__name__)
+
 OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast"
+NWS_POINTS_URL = "https://api.weather.gov/points/{lat:.4f},{lng:.4f}"
+NWS_USER_AGENT = "WeatherTruckRouting/1.0 (https://weather-truck-routing-nu.vercel.app)"
+NWS_TIMEOUT_SECONDS = 8
+NWS_MAX_WORKERS = 8
+OPEN_METEO_COOLDOWN_KEY = "wx:open_meteo_rate_limited"
+OPEN_METEO_COOLDOWN_SECONDS = 300
 CHUNK_SIZE = 50
 CACHE_TIMEOUT_SECONDS = 3600
+
+_ISO_DURATION_RE = re.compile(r"^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$")
 
 
 def _compute_forecast_window(
@@ -101,6 +118,161 @@ def _parse_series(payload: dict[str, Any]) -> dict[str, list[Any]]:
     }
 
 
+def _parse_iso_duration_hours(duration: str) -> float:
+    match = _ISO_DURATION_RE.match(duration)
+    if not match:
+        return 1.0
+    days = int(match.group(1) or 0)
+    hours = int(match.group(2) or 0)
+    minutes = int(match.group(3) or 0)
+    seconds = int(match.group(4) or 0)
+    total_hours = days * 24 + hours + minutes / 60.0 + seconds / 3600.0
+    return max(total_hours, 1.0)
+
+
+def _convert_nws_wind_to_mph(value: float, uom: str) -> float:
+    u = uom.lower()
+    if "km_h" in u or "km/h" in u:
+        return value * 0.621371
+    if "m_s" in u or "m/s" in u:
+        return value * 2.23694
+    if "kn" in u or "kt" in u:
+        return value * 1.15078
+    return value
+
+
+def _convert_nws_precip_to_inches(value: float, uom: str) -> float:
+    u = uom.lower()
+    if "mm" in u:
+        return value / 25.4
+    if "cm" in u:
+        return value / 2.54
+    if u.endswith(":m"):
+        return value * 39.3701
+    return value
+
+
+def _expand_nws_layer(
+    layer: dict[str, Any] | None,
+    *,
+    is_rate: bool,
+    converter: Any,
+) -> dict[datetime, float]:
+    """Expand NWS grid `values` validTime intervals into hourly UTC buckets."""
+    if not layer:
+        return {}
+    uom = str(layer.get("uom", ""))
+    hourly: dict[datetime, float] = {}
+    for entry in layer.get("values") or []:
+        raw_val = entry.get("value")
+        valid_time = entry.get("validTime")
+        if raw_val is None or not valid_time or "/" not in valid_time:
+            continue
+        start_str, dur_str = valid_time.split("/", 1)
+        try:
+            start_dt = _parse_utc_time(start_str).replace(minute=0, second=0, microsecond=0)
+            dur_hours = _parse_iso_duration_hours(dur_str)
+            converted = converter(float(raw_val), uom)
+        except (TypeError, ValueError):
+            continue
+        per_hour = converted / dur_hours if is_rate else converted
+        steps = max(1, int(round(dur_hours)))
+        for h in range(steps):
+            hourly[start_dt + timedelta(hours=h)] = max(0.0, per_hour)
+    return hourly
+
+
+def _parse_nws_grid_series(payload: dict[str, Any]) -> dict[str, list[Any]]:
+    props = payload.get("properties") or {}
+    wind_map = _expand_nws_layer(
+        props.get("windSpeed"), is_rate=False, converter=_convert_nws_wind_to_mph
+    )
+    qpf_map = _expand_nws_layer(
+        props.get("quantitativePrecipitation"),
+        is_rate=True,
+        converter=_convert_nws_precip_to_inches,
+    )
+    snow_map = _expand_nws_layer(
+        props.get("snowfallAmount"),
+        is_rate=True,
+        converter=_convert_nws_precip_to_inches,
+    )
+
+    all_times = sorted(set(wind_map.keys()) | set(qpf_map.keys()) | set(snow_map.keys()))
+    if not all_times:
+        return {"times": [], "wind": [], "rain": [], "snow": []}
+
+    wind: list[float] = []
+    rain: list[float] = []
+    snow: list[float] = []
+    for t in all_times:
+        w = wind_map.get(t, 0.0)
+        s = snow_map.get(t, 0.0)
+        q = qpf_map.get(t, 0.0)
+        # Avoid double-counting liquid equivalent as rain when snowfall is reported.
+        r = 0.0 if s > 0.0 else q
+        wind.append(w)
+        rain.append(r)
+        snow.append(s)
+
+    return {"times": all_times, "wind": wind, "rain": rain, "snow": snow}
+
+
+def _fetch_single_nws_point(lat: float, lng: float) -> dict[str, list[Any]]:
+    headers = {"User-Agent": NWS_USER_AGENT, "Accept": "application/geo+json"}
+    empty: dict[str, list[Any]] = {"times": [], "wind": [], "rain": [], "snow": []}
+
+    try:
+        points_resp = requests.get(
+            NWS_POINTS_URL.format(lat=lat, lng=lng),
+            headers=headers,
+            timeout=NWS_TIMEOUT_SECONDS,
+        )
+        if not points_resp.ok:
+            return empty
+        props = (points_resp.json() or {}).get("properties") or {}
+        grid_url = props.get("forecastGridData")
+        if not grid_url:
+            return empty
+
+        grid_cache_key = f"nws_grid:{grid_url}"
+        cached_grid = cache.get(grid_cache_key)
+        if cached_grid is not None:
+            return cached_grid
+
+        grid_resp = requests.get(grid_url, headers=headers, timeout=NWS_TIMEOUT_SECONDS)
+        if not grid_resp.ok:
+            return empty
+        series = _parse_nws_grid_series(grid_resp.json() or {})
+        if series["times"]:
+            cache.set(grid_cache_key, series, timeout=CACHE_TIMEOUT_SECONDS)
+        return series
+    except requests.RequestException:
+        return empty
+    except ValueError:
+        return empty
+
+
+def _fetch_nws_batch(
+    chunk: list[tuple[str, tuple[float, float, list[int]]]],
+) -> list[dict[str, list[Any]]]:
+    """Fetch hourly series for a chunk of coordinates from api.weather.gov in parallel."""
+    results: dict[str, dict[str, list[Any]]] = {}
+    with ThreadPoolExecutor(max_workers=NWS_MAX_WORKERS) as executor:
+        future_to_key = {
+            executor.submit(_fetch_single_nws_point, lat, lng): key
+            for key, (lat, lng, _) in chunk
+        }
+        for future in as_completed(future_to_key):
+            key = future_to_key[future]
+            try:
+                results[key] = future.result()
+            except Exception:
+                results[key] = {"times": [], "wind": [], "rain": [], "snow": []}
+
+    return [results[key] for key, _ in chunk]
+
+
 def fetch_hourly_series(
     coords: list[tuple[float, float]],
     start_utc: datetime | None = None,
@@ -132,29 +304,53 @@ def fetch_hourly_series(
         else:
             missing_by_key[key] = (lat, lng, [idx])
 
+    use_nws = bool(cache.get(OPEN_METEO_COOLDOWN_KEY))
     missing_items = list(missing_by_key.items())
     for start in range(0, len(missing_items), CHUNK_SIZE):
         chunk = missing_items[start : start + CHUNK_SIZE]
-        raw = get_json(
-            OPEN_METEO_URL,
-            params={
-                "latitude": ",".join(f"{lat:.2f}" for _, (lat, _, _) in chunk),
-                "longitude": ",".join(f"{lng:.2f}" for _, (_, lng, _) in chunk),
-                "hourly": "wind_speed_10m,rain,snowfall",
-                "wind_speed_unit": "mph",
-                "precipitation_unit": "inch",
-                "timezone": "UTC",
-                "past_days": past_days,
-                "forecast_days": forecast_days,
-            },
-        )
-        items = raw if isinstance(raw, list) else [raw]
-        if len(items) != len(chunk):
-            raise ExternalAPIError("Unexpected response length from weather API")
+        items: list[dict[str, list[Any]]] | None = None
 
-        for (key, (_, _, indices)), item in zip(chunk, items):
-            series = _parse_series(item)
-            cache.set(key, series, timeout=CACHE_TIMEOUT_SECONDS)
+        if not use_nws:
+            try:
+                raw = get_json(
+                    OPEN_METEO_URL,
+                    params={
+                        "latitude": ",".join(f"{lat:.2f}" for _, (lat, _, _) in chunk),
+                        "longitude": ",".join(f"{lng:.2f}" for _, (_, lng, _) in chunk),
+                        "hourly": "wind_speed_10m,rain,snowfall",
+                        "wind_speed_unit": "mph",
+                        "precipitation_unit": "inch",
+                        "timezone": "UTC",
+                        "past_days": past_days,
+                        "forecast_days": forecast_days,
+                    },
+                )
+                raw_items = raw if isinstance(raw, list) else [raw]
+                if len(raw_items) != len(chunk):
+                    raise ExternalAPIError("Unexpected response length from weather API")
+                items = [_parse_series(item) for item in raw_items]
+            except ExternalAPIError as exc:
+                err_msg = str(exc)
+                if "HTTP 429" in err_msg or "HTTP 5" in err_msg:
+                    logger.warning(
+                        "Open-Meteo unavailable (%s); falling back to api.weather.gov",
+                        err_msg,
+                    )
+                    cache.set(OPEN_METEO_COOLDOWN_KEY, True, timeout=OPEN_METEO_COOLDOWN_SECONDS)
+                    use_nws = True
+                else:
+                    raise
+
+        if items is None:
+            items = _fetch_nws_batch(chunk)
+            if not any(series["times"] for series in items):
+                raise ExternalAPIError(
+                    "Weather forecast unavailable from both Open-Meteo and NWS"
+                )
+
+        for (key, (_, _, indices)), series in zip(chunk, items):
+            if series["times"]:
+                cache.set(key, series, timeout=CACHE_TIMEOUT_SECONDS)
             for idx in indices:
                 results[idx] = series
 
